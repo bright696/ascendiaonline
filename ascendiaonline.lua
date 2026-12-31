@@ -2771,6 +2771,14 @@ end))
 -- ============================================================================
 local ASCENDIA_GROUP_ID = 32321488
 local ASCENDIA_OWNER_ID = 511747944
+local WATCHED_STAFF_IDS = {
+    [11822656243] = "Staff (Yanquiert)",
+    [9340922924] = "Staff (Sync_Ange)",
+}
+local WATCHED_STAFF_NAMES = {
+    yanquiert = "Staff (Yanquiert)",
+    sync_ange = "Staff (Sync_Ange)",
+}
 local STAFF_TITLE_SET = { Owner = true, Admin = true, Staff = true }
 local antiStaffTriggered = false
 local staffGroupCache = {}
@@ -2779,6 +2787,14 @@ local function detectStaffSync(plr)
     if not plr or plr == LocalPlayer or not plr.Parent then return nil end
     if plr.UserId == ASCENDIA_OWNER_ID then
         return "Owner (UserId)"
+    end
+    local watchedIdReason = WATCHED_STAFF_IDS[plr.UserId]
+    if watchedIdReason then
+        return watchedIdReason
+    end
+    local watchedNameReason = WATCHED_STAFF_NAMES[string.lower(plr.Name)]
+    if watchedNameReason then
+        return watchedNameReason
     end
 
     for _, attrName in ipairs({ "Title", "ChatTitle" }) do
