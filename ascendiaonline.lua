@@ -309,6 +309,8 @@ L("slSilentMaxDist", "Max Aim Distance (m)", "Maks. Nişan Mesafesi (m)", "Jarak
 L("divUtility", "Utility", "Ekstralar", "Utilitas", "Extras", "Utilidades", "Utilitaires")
 L("togNoCamShake", "No Camera Shake", "Kamera Sallantısını Kapat", "Matikan Getaran Kamera", "Kamera-Wackeln aus", "Sem Tremor de Câmera", "Sans Tremblement Caméra")
 L("togAntiAfk", "Anti-AFK", "Anti-AFK", "Anti-AFK", "Anti-AFK", "Anti-AFK", "Anti-AFK")
+L("togAntiStaff", "Anti-Staff (Auto Leave)", "Anti-Staff (Otomatik Çıkış)", "Anti-Staff (Keluar Otomatis)", "Anti-Staff (Auto-Verlassen)", "Anti-Staff (Sair Auto)", "Anti-Staff (Quitter Auto)")
+L("tipAntiStaff", "Auto-enabled: warns and kicks/leaves the server immediately if an Owner, Admin, Developer, or Staff joins.", "Varsayılan açık: Sunucuda Owner, Admin, Developer veya Staff varsa veya girerse uyarı verip oyundan çıkar.", "Aktif otomatis: memberi peringatan lalu keluar dari server jika ada Owner, Admin, Developer, atau Staff.", "Standardmäßig an: warnt und verlässt den Server sofort, wenn ein Owner, Admin, Developer oder Staff beitritt.", "Ativo por padrão: avisa e sai do servidor na hora se um Owner, Admin, Developer ou Staff entrar.", "Activé par défaut : avertit et quitte immédiatement si un Owner, Admin, Developer ou Staff rejoint.")
 L("togCrosshair", "Custom Crosshair", "Özel Nişangah", "Crosshair Kustom", "Eigenes Fadenkreuz", "Mira Personalizada", "Réticule Personnalisé")
 L("slCrosshairSize", "Crosshair Size", "Nişangah Boyutu", "Ukuran Crosshair", "Fadenkreuz-Größe", "Tamanho da Mira", "Taille du Réticule")
 
@@ -482,6 +484,8 @@ L("notBankTitle", "Bank", "Bank", "Bank", "Bank", "Bank", "Bank")
 L("notBankCap", "Capacity: %d / %d", "Kapasite: %d / %d", "Kapasitas: %d / %d", "Kapazität: %d / %d", "Capacidade: %d / %d", "Capacité : %d / %d")
 L("notBankNoMats", "Materials folder not found.", "Materials klasörü bulunamadı.", "Folder Materials tidak ditemukan.", "Materials-Ordner nicht gefunden.", "Pasta Materials não encontrada.", "Dossier Materials introuvable.")
 L("notBankDep", "Deposited %d material stacks to Bank.", "%d materyal stack'i bankaya yatırıldı.", "%d tumpuk material disimpan ke Bank.", "%d Material-Stacks in der Bank eingelagert.", "%d pilhas de materiais depositadas no Bank.", "%d piles de matériaux déposées dans la Bank.")
+L("notAntiStaffTitle", "Anti-Staff Alert!", "Anti-Staff Uyarısı!", "Peringatan Anti-Staff!", "Anti-Staff Warnung!", "Alerta Anti-Staff!", "Alerte Anti-Staff !")
+L("notAntiStaffLeave", "Staff detected in server: %s (@%s) [%s]. Leaving game for safety!", "Sunucuda staff tespit edildi: %s (@%s) [%s]. Güvenlik için oyundan çıkılıyor!", "Staff terdeteksi di server: %s (@%s) [%s]. Keluar untuk keamanan!", "Staff auf dem Server erkannt: %s (@%s) [%s]. Spiel wird zur Sicherheit verlassen!", "Staff detectado no servidor: %s (@%s) [%s]. Saindo por segurança!", "Staff détecté sur le serveur : %s (@%s) [%s]. Déconnexion par sécurité !")
 
 local function refreshAllUITexts()
     for _, b in ipairs(uiBindList) do
@@ -717,7 +721,7 @@ if mobsDataFolder then
     for _, c in ipairs(mobsDataFolder:GetChildren()) do
         addMobId(c.Name)
         local okM, mod = pcall(require, c)
-        if okM and type(mod) == "table" and (mod.Boss == true or mod.IsBoss == true or mod.WorldBoss == true or mod.Tier == "Boss") then
+        if okM and type(mod) == "table" and (mod.boss == true or mod.Boss == true or mod.IsBoss == true or mod.WorldBoss == true or mod.Tier == "Boss") then
             BOSS_SET[c.Name] = true
         end
     end
@@ -1091,6 +1095,16 @@ bindText("slider", RangedBox:AddSlider("SilentMaxDist", { Text = tr("slSilentMax
 bindText("divider", RangedBox:AddDivider(tr("divUtility")), "divUtility")
 bindText("toggle", RangedBox:AddToggle("NoCameraShake", { Text = tr("togNoCamShake"), Default = false }), "togNoCamShake")
 bindText("toggle", RangedBox:AddToggle("AntiAFK", { Text = tr("togAntiAfk"), Default = true }), "togAntiAfk")
+bindText("toggle", RangedBox:AddToggle("AntiStaff", {
+    Text = tr("togAntiStaff"),
+    Default = true,
+    Tooltip = tipFn("tipAntiStaff"),
+    Callback = function(v)
+        if v and type(GENV.__ExiumAscScanAllStaff) == "function" then
+            task.spawn(GENV.__ExiumAscScanAllStaff)
+        end
+    end,
+}), "togAntiStaff")
 bindText("toggle", RangedBox:AddToggle("CrosshairEnabled", { Text = tr("togCrosshair"), Default = false }), "togCrosshair")
     :AddColorPicker("CrosshairColor", { Default = Color3.fromRGB(255, 255, 255), Title = "Crosshair Color" })
 bindText("slider", RangedBox:AddSlider("CrosshairSize", { Text = tr("slCrosshairSize"), Default = 8, Min = 3, Max = 24, Rounding = 0 }), "slCrosshairSize")
@@ -2753,6 +2767,179 @@ trackConn(LocalPlayer.Idled:Connect(function()
 end))
 
 -- ============================================================================
+-- ANTI-STAFF PROTECTION (Auto-Enabled; Joycade Studios Group + Panel Titles)
+-- ============================================================================
+local ASCENDIA_GROUP_ID = 32321488
+local ASCENDIA_OWNER_ID = 511747944
+local STAFF_TITLE_SET = { Owner = true, Admin = true, Staff = true }
+local antiStaffTriggered = false
+local staffGroupCache = {}
+
+local function detectStaffSync(plr)
+    if not plr or plr == LocalPlayer or not plr.Parent then return nil end
+    if plr.UserId == ASCENDIA_OWNER_ID then
+        return "Owner (UserId)"
+    end
+
+    for _, attrName in ipairs({ "Title", "ChatTitle" }) do
+        local v = plr:GetAttribute(attrName)
+        if type(v) == "string" and v ~= "" then
+            if STAFF_TITLE_SET[v] then
+                return attrName .. ": " .. v
+            end
+            local low = string.lower(v)
+            if low == "owner" or low == "admin" or low == "staff" or string.find(low, "moderator", 1, true) then
+                return attrName .. ": " .. v
+            end
+        end
+    end
+
+    local dataF = plr:FindFirstChild("Data")
+    local titlesF = dataF and dataF:FindFirstChild("Titles")
+    if titlesF then
+        local eq = titlesF:FindFirstChild("Equipped")
+        if eq and eq:IsA("StringValue") and STAFF_TITLE_SET[eq.Value] then
+            return "Equipped Title: " .. eq.Value
+        end
+        local owned = titlesF:FindFirstChild("Owned")
+        if owned then
+            for titleKey in pairs(STAFF_TITLE_SET) do
+                if owned:FindFirstChild(titleKey) then
+                    return "Panel Title: " .. titleKey
+                end
+            end
+        end
+    end
+
+    local cached = staffGroupCache[plr.UserId]
+    if cached ~= nil then
+        return cached ~= false and cached or nil
+    end
+
+    local okR, rank = pcall(plr.GetRankInGroup, plr, ASCENDIA_GROUP_ID)
+    if okR and type(rank) == "number" then
+        if rank >= 200 then
+            local okRole, role = pcall(plr.GetRoleInGroup, plr, ASCENDIA_GROUP_ID)
+            local reason = string.format("Group Rank %d (%s)", rank, okRole and tostring(role) or "Staff")
+            staffGroupCache[plr.UserId] = reason
+            return reason
+        elseif rank > 0 then
+            local okRole, role = pcall(plr.GetRoleInGroup, plr, ASCENDIA_GROUP_ID)
+            if okRole and type(role) == "string" then
+                local low = string.lower(role)
+                if string.find(low, "staff", 1, true)
+                    or string.find(low, "mod", 1, true)
+                    or string.find(low, "admin", 1, true)
+                    or string.find(low, "owner", 1, true)
+                    or string.find(low, "founder", 1, true)
+                    or string.find(low, "ascendia dev", 1, true)
+                then
+                    local reason = string.format("Group Role: %s (%d)", role, rank)
+                    staffGroupCache[plr.UserId] = reason
+                    return reason
+                end
+            end
+        end
+        staffGroupCache[plr.UserId] = false
+    end
+    return nil
+end
+
+local function triggerAntiStaffLeave(plr, reason)
+    if antiStaffTriggered or not alive() then return end
+    if not (Toggles.AntiStaff and Toggles.AntiStaff.Value) then return end
+    antiStaffTriggered = true
+
+    local msg = string.format(tr("notAntiStaffLeave"), tostring(plr.DisplayName or plr.Name), tostring(plr.Name), tostring(reason))
+    warn("[ExiumHub Anti-Staff]", msg)
+
+    pcall(function()
+        syncNativeAutoM1(origPlayerAttrs.AutoM1 == true)
+        local ch = LocalPlayer.Character
+        local h = ch and ch:FindFirstChildOfClass("Humanoid")
+        if h then h:Move(Vector3.zero, false) end
+    end)
+
+    pcall(function()
+        Library:Notify({
+            Title = tr("notAntiStaffTitle"),
+            Description = msg,
+            Type = "Error",
+            Time = 8,
+        })
+    end)
+
+    task.spawn(function()
+        task.wait(0.2)
+        pcall(function()
+            LocalPlayer:Kick("[ExiumHub Anti-Staff] " .. msg)
+        end)
+    end)
+end
+
+local function checkPlayerAntiStaff(plr)
+    if not alive() or antiStaffTriggered then return end
+    if not plr or plr == LocalPlayer or not plr.Parent then return end
+    if not (Toggles.AntiStaff and Toggles.AntiStaff.Value) then return end
+    local reason = detectStaffSync(plr)
+    if reason then
+        triggerAntiStaffLeave(plr, reason)
+    end
+end
+
+local function watchPlayerAntiStaff(plr)
+    if not plr or plr == LocalPlayer then return end
+    trackConn(plr:GetAttributeChangedSignal("Title"):Connect(function()
+        task.spawn(checkPlayerAntiStaff, plr)
+    end))
+    trackConn(plr:GetAttributeChangedSignal("ChatTitle"):Connect(function()
+        task.spawn(checkPlayerAntiStaff, plr)
+    end))
+    task.spawn(function()
+        checkPlayerAntiStaff(plr)
+        if not alive() or not plr.Parent then return end
+        local dataF = plr:FindFirstChild("Data") or plr:WaitForChild("Data", 15)
+        local titlesF = dataF and (dataF:FindFirstChild("Titles") or dataF:WaitForChild("Titles", 10))
+        if titlesF and alive() and plr.Parent then
+            checkPlayerAntiStaff(plr)
+            local owned = titlesF:FindFirstChild("Owned") or titlesF:WaitForChild("Owned", 8)
+            if owned and alive() and plr.Parent then
+                checkPlayerAntiStaff(plr)
+                trackConn(owned.ChildAdded:Connect(function()
+                    task.spawn(checkPlayerAntiStaff, plr)
+                end))
+            end
+        end
+    end)
+end
+
+local function scanAllPlayersAntiStaff()
+    if not alive() or antiStaffTriggered then return end
+    if not (Toggles.AntiStaff and Toggles.AntiStaff.Value) then return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            task.spawn(checkPlayerAntiStaff, plr)
+        end
+    end
+end
+
+GENV.__ExiumAscScanAllStaff = scanAllPlayersAntiStaff
+onCleanup(function()
+    if GENV.__ExiumAscScanAllStaff == scanAllPlayersAntiStaff then
+        GENV.__ExiumAscScanAllStaff = nil
+    end
+end)
+
+trackConn(Players.PlayerAdded:Connect(function(plr)
+    watchPlayerAntiStaff(plr)
+end))
+for _, plr in ipairs(Players:GetPlayers()) do
+    if plr ~= LocalPlayer then
+        watchPlayerAntiStaff(plr)
+    end
+end
+
+-- ============================================================================
 -- BOSS & MOB ATTACK AVOIDANCE (VFX Telegraph/Projectile Tracker + AttackRings)
 -- ============================================================================
 local activeHazards = {}
@@ -2764,7 +2951,7 @@ local MOB_ATTACK_VFX = {
     BramwellSpin = true, Floor3MobFX = true, BeholderCast = true, LazyGolem = true,
     KingCrab = true, SandFling = true, MossRoots = true, MossShaman = true,
     StagStomp = true, RimehulkSlam = true, ShardwraithRake = true, MoonfangRoar = true,
-    DirewolfLeap = true, BoarRush = true, SlimeSplash = true,
+    DirewolfLeap = true, BoarRush = true, SlimeSplash = true, YetiBerg = true,
 }
 
 local function resolveModelPos(inst, offset)
@@ -2983,6 +3170,76 @@ onCleanup(function()
     end
 end)
 
+-- WinterKing (Krampus) custom FX danger tracker (bypasses NetRay VFX / AttackRings via WinterKingFX.Frost:note)
+local wkBossFolder = ReplicatedStorage:FindFirstChild("WinterKingBoss")
+local wkFxFolder = ReplicatedStorage:FindFirstChild("WinterKingFX")
+local WinterKingFrostMod = wkFxFolder and safeRequire(wkFxFolder:FindFirstChild("Frost"))
+if WinterKingFrostMod and type(WinterKingFrostMod.note) == "function" then
+    if not GENV.__ExiumAscOrigFrostNote then
+        GENV.__ExiumAscOrigFrostNote = WinterKingFrostMod.note
+    end
+    local origFrostNote = GENV.__ExiumAscOrigFrostNote
+    WinterKingFrostMod.note = function(frostSelf, durSec, pos, rad, dirUnit, length, halfW0, halfW1, ...)
+        if alive() and typeof(pos) == "Vector3" then
+            local scale = (type(frostSelf) == "table" and tonumber(frostSelf.s)) or 3
+            local dur = math.clamp((tonumber(durSec) or 1.6) + 0.35, 0.4, 8.0)
+            if typeof(dirUnit) == "Vector3" then
+                local flatDir = Vector3.new(dirUnit.X, 0, dirUnit.Z)
+                if flatDir.Magnitude > 0.05 then
+                    local wStart = (tonumber(halfW0) or 3) * scale + 1.0
+                    local wEnd = (tonumber(halfW1 or halfW0) or 3) * scale + 1.0
+                    table.insert(activeHazards, {
+                        kind = "cone",
+                        from = pos,
+                        dir = flatDir.Unit,
+                        length = (tonumber(length) or 12) * scale + 1.0,
+                        w0 = wStart,
+                        w1 = wEnd,
+                        wkFrost = frostSelf,
+                        expiresAt = os.clock() + dur,
+                    })
+                end
+            else
+                local r = math.max((tonumber(rad) or 6) * scale + 1.0, 4)
+                table.insert(activeHazards, {
+                    kind = "circle",
+                    pos = pos,
+                    radius = r,
+                    isBasic = false,
+                    wkFrost = frostSelf,
+                    expiresAt = os.clock() + dur,
+                })
+            end
+        end
+        return origFrostNote(frostSelf, durSec, pos, rad, dirUnit, length, halfW0, halfW1, ...)
+    end
+    onCleanup(function()
+        if GENV.__ExiumAscOrigFrostNote and WinterKingFrostMod then
+            WinterKingFrostMod.note = GENV.__ExiumAscOrigFrostNote
+        end
+    end)
+
+    if type(WinterKingFrostMod.clear) == "function" then
+        if not GENV.__ExiumAscOrigFrostClear then
+            GENV.__ExiumAscOrigFrostClear = WinterKingFrostMod.clear
+        end
+        local origFrostClear = GENV.__ExiumAscOrigFrostClear
+        WinterKingFrostMod.clear = function(frostSelf, ...)
+            for i = #activeHazards, 1, -1 do
+                if activeHazards[i].wkFrost == frostSelf then
+                    table.remove(activeHazards, i)
+                end
+            end
+            return origFrostClear(frostSelf, ...)
+        end
+        onCleanup(function()
+            if GENV.__ExiumAscOrigFrostClear and WinterKingFrostMod then
+                WinterKingFrostMod.clear = GENV.__ExiumAscOrigFrostClear
+            end
+        end)
+    end
+end
+
 local function distToSegmentXZ(px, pz, ax, az, bx, bz)
     local dx, dz = bx - ax, bz - az
     local lenSq = dx * dx + dz * dz
@@ -2999,9 +3256,11 @@ end
 local function buildHazardSnapshot(now, margin, mobAvoidOrigin, skipNearGoalPos)
     local snap = {}
     local avoidAll = Options.FarmAvoidMode and Options.FarmAvoidMode.Value == "All Attacks (Smart Offset)"
+    local wkNotFighting = wkBossFolder and wkBossFolder:GetAttribute("State") ~= "Fight"
     for i = #activeHazards, 1, -1 do
         local h = activeHazards[i]
-        if now > h.expiresAt or (h.model and not h.model.Parent) then
+        local wkDead = h.wkFrost and (h.wkFrost.closed or wkNotFighting)
+        if now > h.expiresAt or wkDead or (h.model and not h.model.Parent) then
             table.remove(activeHazards, i)
         elseif h.isBasic and not avoidAll then
             -- Normal parryable small mob swing: stay in combat range unless All Attacks mode is selected
@@ -3012,6 +3271,20 @@ local function buildHazardSnapshot(now, margin, mobAvoidOrigin, skipNearGoalPos)
             end
         elseif h.kind == "line" then
             table.insert(snap, { kind = 2, ax = h.from.X, az = h.from.Z, bx = h.to.X, bz = h.to.Z, r = h.halfWidth + margin, w = 2 })
+        elseif h.kind == "cone" then
+            table.insert(snap, {
+                kind = 3,
+                ax = h.from.X,
+                az = h.from.Z,
+                dx = h.dir.X,
+                dz = h.dir.Z,
+                len = h.length + margin,
+                baseLen = math.max(h.length, 0.01),
+                w0 = h.w0 + margin,
+                w1 = h.w1 + margin,
+                backPad = math.max(margin, 1.5),
+                w = 3,
+            })
         elseif h.kind == "proj" then
             local elapsed = math.max(0, now - h.launchedAt)
             local cur = h.from + h.vel * elapsed + Vector3.new(0, -0.5 * (h.gravity or 0) * elapsed * elapsed, 0)
@@ -3100,6 +3373,16 @@ local function evalHazardSnapshot(snap, pos)
             local dSq = dx * dx + dz * dz
             if dSq < h.r * h.r then
                 pen = pen + (h.r - math.sqrt(dSq)) + h.w
+            end
+        elseif h.kind == 3 then
+            local vx, vz = px - h.ax, pz - h.az
+            local along = vx * h.dx + vz * h.dz
+            if along >= -h.backPad and along <= h.len then
+                local perp = math.abs(vx * h.dz - vz * h.dx)
+                local hw = h.w0 + (h.w1 - h.w0) * math.clamp(along / h.baseLen, 0, 1)
+                if perp < hw then
+                    pen = pen + (hw - perp) + h.w
+                end
             end
         else
             local d = distToSegmentXZ(px, pz, h.ax, h.az, h.bx, h.bz)
@@ -3201,8 +3484,12 @@ local function findSafeFarmPosition(desiredPos, farmRootPos, distOffset, margin,
         return bestClearPos
     end
 
-    -- 2) Expanding rings around target mob/boss
-    local ringRadii = { math.min(distOffset, 7.5), distOffset, distOffset + 3, distOffset + 6, distOffset + 10, distOffset + 15, distOffset + 22, distOffset + 32, distOffset + 45 }
+    -- 2) Expanding rings around target mob/boss (covers large world-boss AoEs up to 100+ studs)
+    local ringRadii = {
+        math.min(distOffset, 7.5), distOffset, distOffset + 3, distOffset + 6,
+        distOffset + 10, distOffset + 15, distOffset + 22, distOffset + 32,
+        distOffset + 45, distOffset + 60, distOffset + 78, distOffset + 96,
+    }
     for _, rad in ipairs(ringRadii) do
         for step = 0, 15 do
             local ang = (step / 16) * math.pi * 2
@@ -3410,7 +3697,7 @@ local function stepWalkToward(char, hrp, hum, goalPos, targetModel, hazardSnap)
     local directCheckDist = math.min(goalDistXZ, 18)
     local directBlocked = castSolidObstacleRay(chestOrigin, toGoalXZ.Unit * directCheckDist, char, targetModel) ~= nil
     local inLocalEscape = false
-    if hazardSnap and #hazardSnap > 0 and goalDistXZ <= 28 then
+    if hazardSnap and #hazardSnap > 0 and goalDistXZ <= 115 then
         inLocalEscape = evalHazardSnapshot(hazardSnap, pos) > 0
     end
 
@@ -4023,7 +4310,7 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
             local desired = lockedRoot.Position + dirVec * distOffset
             if hazardSnap and #hazardSnap > 0 and evalHazardSnapshot(hazardSnap, desired) > 0 then
                 local expanded = nil
-                for _, extraR in ipairs({ 4, 8, 12, 16, 22, 30 }) do
+                for _, extraR in ipairs({ 4, 8, 12, 16, 22, 30, 40, 52, 65, 80, 96 }) do
                     local cand = lockedRoot.Position + dirVec * (distOffset + extraR)
                     if evalHazardSnapshot(hazardSnap, cand) <= 0
                         and not castSolidObstacleRay(hrp.Position + Vector3.new(0, 0.8, 0), Vector3.new(cand.X - hrp.Position.X, 0, cand.Z - hrp.Position.Z), char, lockedMob)
@@ -4037,13 +4324,15 @@ trackConn(RunService.Heartbeat:Connect(function(dt)
             stepWalkToward(char, hrp, hum, desired, lockedMob, hazardSnap)
         else
             local distXZ = Vector3.new(lockedRoot.Position.X - hrp.Position.X, 0, lockedRoot.Position.Z - hrp.Position.Z).Magnitude
-            if distXZ > (distOffset + 1.2) or math.abs(lockedRoot.Position.Y - hrp.Position.Y) > 12 then
+            if distXZ > (distOffset + 1.2) or math.abs(lockedRoot.Position.Y - hrp.Position.Y) > 18 then
                 local awayXZ = Vector3.new(hrp.Position.X - lockedRoot.Position.X, 0, hrp.Position.Z - lockedRoot.Position.Z)
                 local approachOff = (awayXZ.Magnitude > 0.25) and (awayXZ.Unit * math.max(distOffset * 0.75, 4)) or Vector3.zero
                 local goalPt = lockedRoot.Position + approachOff
                 local goalBlockedByHazard = hazardSnap and #hazardSnap > 0 and evalHazardSnapshot(hazardSnap, goalPt) > 0
                 if goalBlockedByHazard then
-                    if distXZ <= math.max(distOffset + 18, 28) then
+                    local aheadBlocked = awayXZ.Magnitude > 0.5
+                        and evalHazardSnapshot(hazardSnap, hrp.Position - awayXZ.Unit * math.min(6, awayXZ.Magnitude)) > 0
+                    if aheadBlocked or distXZ <= math.max(distOffset + 18, 28) then
                         -- Already safely outside active hazard around target; hold ground and keep facing instead of oscillating
                         stopWalkMove(hum)
                     else
