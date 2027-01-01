@@ -123,22 +123,74 @@ end
 -- ============================================================================
 -- EXIUMHUB UI LIBRARY
 -- ============================================================================
+local function safeHttpGet(url, tries)
+    local req = (type(request) == "function" and request)
+        or (type(http_request) == "function" and http_request)
+        or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+        or (type(http) == "table" and type(http.request) == "function" and http.request)
+        or nil
+    local attempts = tries or 3
+    for i = 1, attempts do
+        if req then
+            local ok, res = pcall(req, {
+                Url = url,
+                Method = "GET",
+                Headers = {
+                    ["Accept"] = "*/*",
+                    ["User-Agent"] = "ExiumHub-Client",
+                    ["Accept-Encoding"] = "identity",
+                },
+            })
+            if ok and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
+                local code = tonumber(res.StatusCode or res.Status) or 200
+                if code >= 200 and code < 300 then
+                    return res.Body
+                end
+            end
+        end
+        local ok2, body = pcall(function()
+            return game:HttpGet(url)
+        end)
+        if ok2 and type(body) == "string" and #body > 0 then
+            return body
+        end
+        if i < attempts then
+            task.wait(0.35 * i)
+        end
+    end
+    return nil
+end
+
+local function loadRemoteLua(url, label)
+    local body = safeHttpGet(url, 3)
+    if type(body) ~= "string" or #body == 0 then
+        error("[ExiumHub] Failed to fetch " .. tostring(label or url))
+    end
+    local fn, compileErr = loadstring(body)
+    if type(fn) ~= "function" then
+        error("[ExiumHub] Failed to compile " .. tostring(label or url) .. ": " .. tostring(compileErr))
+    end
+    return fn()
+end
+
 local REF = _G.EXIUM_REF
 if not REF or REF == "" then
     REF = "main"
     pcall(function()
-        local raw = game:HttpGet("https://api.github.com/repos/bright696/ExiumHub-UI/commits/main")
-        local data = HttpService:JSONDecode(raw)
-        if type(data) == "table" and type(data.sha) == "string" and #data.sha >= 7 then
-            REF = data.sha
+        local raw = safeHttpGet("https://api.github.com/repos/bright696/ExiumHub-UI/commits/main", 2)
+        if type(raw) == "string" and #raw > 0 then
+            local data = HttpService:JSONDecode(raw)
+            if type(data) == "table" and type(data.sha) == "string" and #data.sha >= 7 then
+                REF = data.sha
+            end
         end
     end)
 end
 
 local REPO = "https://raw.githubusercontent.com/bright696/ExiumHub-UI/" .. tostring(REF) .. "/"
-local Library = loadstring(game:HttpGet(REPO .. "Library.lua"))()
-local ThemeManager = loadstring(game:HttpGet(REPO .. "addons/ThemeManager.lua"))()
-local SaveManager = loadstring(game:HttpGet(REPO .. "addons/SaveManager.lua"))()
+local Library = loadRemoteLua(REPO .. "Library.lua", "Library.lua")
+local ThemeManager = loadRemoteLua(REPO .. "addons/ThemeManager.lua", "addons/ThemeManager.lua")
+local SaveManager = loadRemoteLua(REPO .. "addons/SaveManager.lua", "addons/SaveManager.lua")
 
 local Toggles = Library.Toggles
 local Options = Library.Options
@@ -775,6 +827,9 @@ end
 -- ============================================================================
 -- 1. DASHBOARD TAB
 -- ============================================================================
+local fpsStat, pingStat, mobsStat, uptimeStat, fpsBar
+local bossDashStats = {}
+do
 local GamesBox = bindText("groupbox", DashboardTab:AddFullGroupbox(tr("gbGames"), "gamepad-2"), "gbGames")
 GamesBox:AddGameShowcase({
     Title = "Supported Games",
@@ -788,11 +843,11 @@ AccountBox:AddExiumAccountCard({
     TotalSeconds = 86400,
     DemoSeconds = 82455,
 })
-local fpsStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statFps"), Value = "60 FPS", Badge = "SMOOTH", BadgeColor = "Success" }), "statFps")
-local pingStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statPing"), Value = "0 ms", Badge = "ONLINE", BadgeColor = "Info" }), "statPing")
-local mobsStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statMobs"), Value = "0", Badge = "WORLD", BadgeColor = "Accent" }), "statMobs")
-local uptimeStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statUptime"), Value = "00:00", Badge = "LIVE", BadgeColor = "Accent" }), "statUptime")
-local fpsBar = bindText("progressbar", AccountBox:AddProgressBar(tr("progFps"), { Value = 60, Max = 60 }), "progFps")
+fpsStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statFps"), Value = "60 FPS", Badge = "SMOOTH", BadgeColor = "Success" }), "statFps")
+pingStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statPing"), Value = "0 ms", Badge = "ONLINE", BadgeColor = "Info" }), "statPing")
+mobsStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statMobs"), Value = "0", Badge = "WORLD", BadgeColor = "Accent" }), "statMobs")
+uptimeStat = bindText("statcard", AccountBox:AddStatCard({ Title = tr("statUptime"), Value = "00:00", Badge = "LIVE", BadgeColor = "Accent" }), "statUptime")
+fpsBar = bindText("progressbar", AccountBox:AddProgressBar(tr("progFps"), { Value = 60, Max = 60 }), "progFps")
 
 local CommunityBox = bindText("groupbox", DashboardTab:AddRightGroupbox(tr("gbCommunity"), "discord"), "gbCommunity")
 CommunityBox:AddDiscordCard({
@@ -827,7 +882,6 @@ bindText("segmented", QuickBox:AddSegmented("QuickTheme", {
 }), "segTheme")
 
 local BossTimersDashBox = bindText("groupbox", DashboardTab:AddLeftGroupbox(tr("gbBossTimers"), "clock"), "gbBossTimers")
-local bossDashStats = {}
 do
     local bsRootDash = ReplicatedStorage:FindFirstChild("BossSpawns")
     if bsRootDash then
@@ -843,6 +897,7 @@ do
             })
         end
     end
+end
 end
 
 -- ============================================================================
@@ -891,6 +946,8 @@ local function syncKillAuraRageUiLock()
     end
 end
 
+local activeQuestCard
+do
 local AuraBox = bindText("groupbox", CombatTab:AddLeftGroupbox(tr("gbAura"), "swords"), "gbAura")
 bindText("toggle", AuraBox:AddToggle("KillAura", {
     Text = tr("togKillAura"),
@@ -1024,7 +1081,7 @@ if QuestsDataMod and type(QuestsDataMod.BoardOrder) == "table" then
 end
 
 local QuestAutoBox = bindText("groupbox", CombatTab:AddRightGroupbox(tr("gbQuests"), "scroll-text"), "gbQuests")
-local activeQuestCard = bindText("statcard", QuestAutoBox:AddStatCard({ Title = tr("statActiveQuests"), Value = "None", Badge = "0/3", BadgeColor = "Info" }), "statActiveQuests")
+activeQuestCard = bindText("statcard", QuestAutoBox:AddStatCard({ Title = tr("statActiveQuests"), Value = "None", Badge = "0/3", BadgeColor = "Info" }), "statActiveQuests")
 bindText("toggle", QuestAutoBox:AddToggle("AutoQuestTake", {
     Text = tr("togAutoQuestTake"),
     Default = false,
@@ -1108,10 +1165,12 @@ bindText("toggle", RangedBox:AddToggle("AntiStaff", {
 bindText("toggle", RangedBox:AddToggle("CrosshairEnabled", { Text = tr("togCrosshair"), Default = false }), "togCrosshair")
     :AddColorPicker("CrosshairColor", { Default = Color3.fromRGB(255, 255, 255), Title = "Crosshair Color" })
 bindText("slider", RangedBox:AddSlider("CrosshairSize", { Text = tr("slCrosshairSize"), Default = 8, Min = 3, Max = 24, Rounding = 0 }), "slCrosshairSize")
+end
 
 -- ============================================================================
 -- 2.5 MOVEMENT TAB
 -- ============================================================================
+do
 local MoveBox = bindText("groupbox", MovementTab:AddLeftGroupbox(tr("gbMove"), "wind"), "gbMove")
 bindText("toggle", MoveBox:AddToggle("InfSprint", {
     Text = tr("togInfSprint"),
@@ -1205,11 +1264,14 @@ bindText("toggle", DashBox:AddToggle("NoSlowdown", {
     Risky = true,
     Tooltip = tipFn("tipNoSlowdown"),
 }), "togNoSlowdown")
+end
 
 -- ============================================================================
 -- 3. WORLD & TELEPORTS TAB
 -- ============================================================================
 local beaconList = {}
+local safeTeleportTo, bankStatCard
+do
 local beaconSeen = {}
 if BeaconsDataMod and type(BeaconsDataMod.Order) == "table" then
     for _, id in ipairs(BeaconsDataMod.Order) do
@@ -1243,7 +1305,7 @@ end
 table.sort(bossSpawnList)
 if #bossSpawnList == 0 then bossSpawnList = { "Lazy_Arena", "Kodo_Clearing", "Moonfang", "Tyrant_Cove", "Butcher_Plateau" } end
 
-local function safeTeleportTo(pos)
+function safeTeleportTo(pos)
     local char = LocalPlayer.Character
     local hrp = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart)
     if not hrp then return false end
@@ -1427,7 +1489,7 @@ bindText("slider", MerchBox:AddSlider("AutoSellInterval", {
     Rounding = 0,
 }), "slAutoSellInt")
 bindText("divider", MerchBox:AddDivider(tr("divBank")), "divBank")
-local bankStatCard = bindText("statcard", MerchBox:AddStatCard({ Title = tr("statBankCap"), Value = "? / ?", Badge = "BANK", BadgeColor = "Info" }), "statBankCap")
+bankStatCard = bindText("statcard", MerchBox:AddStatCard({ Title = tr("statBankCap"), Value = "? / ?", Badge = "BANK", BadgeColor = "Info" }), "statBankCap")
 bindText("button", MerchBox:AddButton(tr("btnRefreshBank"), function()
     if type(_G.__ExiumAscRefreshBank) == "function" then
         task.spawn(_G.__ExiumAscRefreshBank, true)
@@ -1438,12 +1500,15 @@ bindText("button", MerchBox:AddButton(tr("btnDepositMats"), function()
         task.spawn(_G.__ExiumAscDepositMaterials)
     end
 end), "btnDepositMats")
+end
 
 -- ============================================================================
 -- 4. VISUALS TAB (Live 3D Preview + Player ESP + Mob & Boss ESP + World ESP)
 -- ============================================================================
+local charPreview, savedLightSnapshot, savedTimeBeforeToggle, origDisabledFx, restoreDisabledFx
+do
 local StickyPreviewBox = bindText("groupbox", VisualsTab:AddStickyRightPanel(tr("gbPreview"), "user", 272), "gbPreview")
-local charPreview = StickyPreviewBox:AddCharacterPreview({
+charPreview = StickyPreviewBox:AddCharacterPreview({
     Height = 305,
     AutoRotate = true,
     BoxStyle = "Corner Box",
@@ -1685,8 +1750,8 @@ bindText("toggle", WorldEspBox:AddToggle("BossSpawnESP", { Text = tr("togBossSpa
     :AddColorPicker("BossSpawnColor", { Default = Color3.fromRGB(255, 120, 210), Title = "Boss Spawn Color" })
 bindText("slider", WorldEspBox:AddSlider("WorldEspMaxDist", { Text = tr("slWorldMaxDist"), Default = 1500, Min = 100, Max = 4000, Rounding = 0 }), "slWorldMaxDist")
 
-local savedLightSnapshot = nil
-local savedTimeBeforeToggle = nil
+savedLightSnapshot = nil
+savedTimeBeforeToggle = nil
 
 local WorldLightBox = bindText("groupbox", VisualsTab:AddRightGroupbox(tr("gbLight"), "sun"), "gbLight")
 bindText("toggle", WorldLightBox:AddToggle("NoFog", {
@@ -1801,8 +1866,8 @@ bindText("toggle", QolVisualsBox:AddToggle("DisableAttackAnim", {
         end
     end,
 }), "togDisableAnim")
-local origDisabledFx = setmetatable({}, { __mode = "k" })
-local function restoreDisabledFx()
+origDisabledFx = setmetatable({}, { __mode = "k" })
+function restoreDisabledFx()
     for desc, wasOn in pairs(origDisabledFx) do
         if desc and desc.Parent then
             pcall(function() desc.Enabled = wasOn end)
@@ -1856,6 +1921,7 @@ bindText("slider", QolVisualsBox:AddSlider("BossHudPosY", {
     Max = 600,
     Rounding = 0,
 }), "slBossHudY")
+end
 
 -- ============================================================================
 -- 5. SETTINGS TAB (Demo.lua Clone + HUD Overlays)
@@ -1928,6 +1994,7 @@ local function cleanupAll()
 end
 GENV.__ExiumAscendiaCleanup = cleanupAll
 
+do
 local MenuBox = bindText("groupbox", SettingsTab:AddRightGroupbox(tr("gbMenu"), "power"), "gbMenu")
 local menuKeyLbl = bindText("label", MenuBox:AddLabel(tr("lblMenuKey")), "lblMenuKey")
 menuKeyLbl:AddKeyPicker("MenuKeybind", {
@@ -2005,6 +2072,7 @@ bindText("toggle", HudBox:AddToggle("CompactRailToggle", {
     Default = false,
     Callback = function(v) Window:SetSidebarCollapsed(v) end,
 }), "togCompactRail")
+end
 
 ThemeManager:SetLibrary(Library)
 SaveManager:SetLibrary(Library)
@@ -2769,6 +2837,7 @@ end))
 -- ============================================================================
 -- ANTI-STAFF PROTECTION (Auto-Enabled; Joycade Studios Group + Panel Titles)
 -- ============================================================================
+do
 local ASCENDIA_GROUP_ID = 32321488
 local ASCENDIA_OWNER_ID = 511747944
 local WATCHED_STAFF_IDS = {
@@ -2954,12 +3023,15 @@ for _, plr in ipairs(Players:GetPlayers()) do
         watchPlayerAntiStaff(plr)
     end
 end
+end
 
 -- ============================================================================
 -- BOSS & MOB ATTACK AVOIDANCE (VFX Telegraph/Projectile Tracker + AttackRings)
 -- ============================================================================
-local activeHazards = {}
 local activeDrops = {}
+local buildHazardSnapshot, evalHazardSnapshot, castSolidObstacleRay, findSafeFarmPosition
+do
+local activeHazards = {}
 local MOB_ATTACK_VFX = {
     AttackRing = true, MobProjectile = true, MobTelegraph = true, DungeonBoss = true,
     FireKing = true, Glacius = true, Igris = true, Tusk = true, TuskDragons = true,
@@ -3269,7 +3341,7 @@ local function distToSegmentXZ(px, pz, ax, az, bx, bz)
     return math.sqrt(rx * rx + rz * rz)
 end
 
-local function buildHazardSnapshot(now, margin, mobAvoidOrigin, skipNearGoalPos)
+function buildHazardSnapshot(now, margin, mobAvoidOrigin, skipNearGoalPos)
     local snap = {}
     local avoidAll = Options.FarmAvoidMode and Options.FarmAvoidMode.Value == "All Attacks (Smart Offset)"
     local wkNotFighting = wkBossFolder and wkBossFolder:GetAttribute("State") ~= "Fight"
@@ -3379,7 +3451,7 @@ local function buildHazardSnapshot(now, margin, mobAvoidOrigin, skipNearGoalPos)
     return snap
 end
 
-local function evalHazardSnapshot(snap, pos)
+function evalHazardSnapshot(snap, pos)
     local px, pz = pos.X, pos.Z
     local pen = 0
     for i = 1, #snap do
@@ -3410,7 +3482,7 @@ local function evalHazardSnapshot(snap, pos)
     return pen
 end
 
-local function castSolidObstacleRay(origin, deltaVec, char, extraIgnore)
+function castSolidObstacleRay(origin, deltaVec, char, extraIgnore)
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.IgnoreWater = true
@@ -3443,7 +3515,7 @@ local function castSolidObstacleRay(origin, deltaVec, char, extraIgnore)
     return nil
 end
 
-local function findSafeFarmPosition(desiredPos, farmRootPos, distOffset, margin, char, targetModel, curPos, existingSnap)
+function findSafeFarmPosition(desiredPos, farmRootPos, distOffset, margin, char, targetModel, curPos, existingSnap)
     local now = os.clock()
     local snap = existingSnap or buildHazardSnapshot(now, margin)
     if #snap == 0 or evalHazardSnapshot(snap, desiredPos) <= 0 then
@@ -3519,7 +3591,12 @@ local function findSafeFarmPosition(desiredPos, farmRootPos, distOffset, margin,
 
     return bestUnblockedAny or bestPos
 end
+end
 
+local lastTargetScanAt = 0
+local finishQuestBoardTrip = nil
+local lootWalkGoal = nil
+do
 local lastSkillAt = 0
 local lastEquipTryAt = 0
 local orbitAngle = 0
@@ -3951,7 +4028,7 @@ end
 
 local lockedMobMode = nil -- "quest" or "farm"
 local lockedQuestId, lockedQuestMobType = nil, nil
-local lastTargetScanAt = 0
+lastTargetScanAt = 0
 
 local function isLockedTargetValid(questAutoActive, normalFarmActive)
     if not lockedMob or not lockedMob.Parent or not lockedRoot or not lockedRoot.Parent or not lockedHum or lockedHum.Health <= 0 then
@@ -4022,8 +4099,8 @@ bindCharNoSlow(LocalPlayer.Character)
 trackConn(LocalPlayer.CharacterAdded:Connect(bindCharNoSlow))
 
 -- Walk-based smooth combat, obstacle steering, chests/loot & attack evasion (no CFrame teleporting)
-local finishQuestBoardTrip = nil
-local lootWalkGoal = nil
+finishQuestBoardTrip = nil
+lootWalkGoal = nil
 local chestAttemptAt = {}
 local dropAttemptUntil = {}
 
@@ -4601,10 +4678,12 @@ task.spawn(function()
         task.wait(0.05)
     end
 end)
+end
 
 -- ============================================================================
 -- QUESTS, QUICK SELL, QUICK BANK & BEACON ATTUNE ACTIONS
 -- ============================================================================
+do
 local function isEquippedMap(dataFolder)
     local eqMap = {}
     local eq = dataFolder and dataFolder:FindFirstChild("Equipment")
@@ -5216,10 +5295,12 @@ onCleanup(function()
     _G.__ExiumAscRefreshBank = nil
     _G.__ExiumAscDepositMaterials = nil
 end)
+end
 
 -- ============================================================================
 -- MAIN RENDER LOOP (Telemetry, ESP for Players + Mobs/Bosses + World, Lighting)
 -- ============================================================================
+do
 local startTime = os.clock()
 local frames = 0
 local lastTel = os.clock()
@@ -5682,6 +5763,7 @@ trackConn(RunService.RenderStepped:Connect(function()
         end
     end
 end))
+end
 
 Library:Notify({
     Title = "ExiumHub | Ascendia Online",
